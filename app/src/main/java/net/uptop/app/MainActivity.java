@@ -18,7 +18,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import java.util.Locale;
+import android.graphics.Insets;
 import android.view.Gravity;
+import android.view.WindowInsets;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -33,7 +37,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 
 /** Ekran prensipal: WebView UpTop + splash + paj san koneksyon + pon JavaScript pou notifikasyon. */
@@ -47,7 +50,6 @@ public class MainActivity extends Activity {
     private long pausedAt = 0L;
     private boolean ignoreNextResume = false;
     private ConnectivityManager.NetworkCallback netCb;
-    private ProgressBar bar;
     private ValueCallback<Uri[]> fileCb;
     private boolean splashDone = false;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -63,11 +65,6 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(Color.parseColor("#F3F6F5"));
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
-        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(100);
-        bar.setVisibility(View.GONE);
-        root.addView(bar, new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP));
-
         offline = buildOffline();
         offline.setVisibility(View.GONE);
         root.addView(offline, new FrameLayout.LayoutParams(-1, -1));
@@ -75,6 +72,22 @@ public class MainActivity extends Activity {
         splash = buildSplash();
         root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        // Android 15+ (targetSdk 35/36): app la desinen anba ba sistèm yo; nou kite plas pou yo ak pou klavye a.
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                    Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                    v.setPadding(s.left, s.top, s.right, s.bottom);
+                    return WindowInsets.CONSUMED;
+                }
+            });
+        }
+        // Bouton retou (Android 13+ ak "predictive back" Android 16)
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, new OnBackInvokedCallback() {
+                @Override public void onBackInvoked() { handleBack(); }
+            });
+        }
 
         setupWeb();
         String start = Api.base(this) + getString(R.string.start_path);
@@ -257,7 +270,6 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                bar.setVisibility(View.GONE);
                 CookieManager.getInstance().flush();
                 final long min = getResources().getInteger(R.integer.splash_ms);
                 ui.postDelayed(new Runnable() { @Override public void run() { hideSplash(); } }, min);
@@ -270,9 +282,6 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onProgressChanged(WebView view, int p) { bar.setProgress(p); }
-
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
@@ -339,13 +348,24 @@ public class MainActivity extends Activity {
         web.onResume();
         if (ignoreNextResume) ignoreNextResume = false; else maybeLock();
         pausedAt = 0L;
-        // Lè app la louvri, nou tcheke notifikasyon yo tousuit.
-        new Thread(new Runnable() { @Override public void run() { Api.poll(getApplicationContext()); } }).start();
+        // Lè app la louvri, nou tcheke notifikasyon yo tousuit, epi chak kèk segonn pandan li rete louvri.
+        ui.removeCallbacks(fgPoll);
+        ui.post(fgPoll);
     }
+
+    private final Runnable fgPoll = new Runnable() {
+        @Override public void run() {
+            if (!Prefs.token(MainActivity.this).isEmpty()) {
+                new Thread(new Runnable() { @Override public void run() { Api.poll(getApplicationContext()); } }).start();
+            }
+            ui.postDelayed(this, Math.max(15, Prefs.interval(MainActivity.this)) * 1000L);
+        }
+    };
 
     @Override
     protected void onPause() {
         pausedAt = SystemClock.elapsedRealtime();
+        ui.removeCallbacks(fgPoll);
         web.onPause();
         CookieManager.getInstance().flush();
         super.onPause();
@@ -360,7 +380,10 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    public void onBackPressed() {
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() { handleBack(); }
+
+    private void handleBack() {
         if (offline.getVisibility() == View.VISIBLE) { finish(); return; }
         web.evaluateJavascript("(function(){if(window.upKpClose&&window.upKpClose())return 'closed';var o=document.querySelector('.up-lang-ov.on,.upcf-ov.on');if(o){o.click();return 'closed'}var lo=document.getElementById('upLogoutSheet');if(lo&&!lo.hidden){lo.hidden=true;document.body.style.overflow='';return 'closed'}var m=[].slice.call(document.querySelectorAll('.modal-overlay,.modal-backdrop,.ttt-modal-backdrop,.inapp-modal-overlay,.up-modal-overlay,.quiz-modal,.contact-modal-overlay,.ticket-modal-overlay,.msg-modal-overlay')).filter(function(x){var c=getComputedStyle(x);return c.display!=='none'&&c.visibility!=='hidden'&&x.getClientRects().length>0});if(m.length){var t=m[m.length-1],c=t.querySelector('[data-close],.modal-close,.close-btn,.btn-close,.close,[onclick*=lose]');if(c){c.click();return 'closed'}}return ''})()", new ValueCallback<String>() {
             @Override public void onReceiveValue(String v) {

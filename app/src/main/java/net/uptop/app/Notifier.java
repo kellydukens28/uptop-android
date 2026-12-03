@@ -21,9 +21,7 @@ final class Notifier {
         main.enableVibration(true);
         main.setShowBadge(true);
         nm.createNotificationChannel(main);
-        NotificationChannel svc = new NotificationChannel(CH_SERVICE, c.getString(R.string.realtime_text), NotificationManager.IMPORTANCE_MIN);
-        svc.setShowBadge(false);
-        nm.createNotificationChannel(svc);
+        try { nm.deleteNotificationChannel(CH_SERVICE); } catch (Exception ignored) { /* ansyen kanal sèvis la */ }
     }
 
     static PendingIntent open(Context c, String url, int req) {

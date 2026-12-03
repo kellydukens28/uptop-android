@@ -62,34 +62,62 @@ if not apks:
     requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed', 'message': msg[-1500:]}, timeout=30)
     sys.exit(1)
 apk = sorted(apks, key=lambda a: ('release' not in a, a))[0]
-size = os.path.getsize(apk)
-print('APK:', apk, size, 'bytes')
 CHUNK = 900 * 1024   # moso piti: pa depann de upload_max_filesize sèvè a
-upload_id = ''
-with open(apk, 'rb') as f:
-    i = 0
-    while True:
-        part = f.read(CHUNK)
-        if not part:
-            break
-        for attempt in range(4):
-            try:
-                r = requests.post(API, headers=H, data={'action': 'chunk', 'build': BUILD, 'index': str(i), 'upload': upload_id},
-                                  files={'part': ('part.bin', part, 'application/octet-stream')}, timeout=120)
-                if r.status_code == 200 and r.json().get('success'):
-                    upload_id = r.json().get('upload', upload_id)
-                    break
-                print('chunk', i, r.status_code, r.text[:200])
-            except Exception as e:
-                print('chunk', i, 'error', e)
-        else:
-            requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed',
-                          'message': 'Sèvè a refize APK la (moso %d): %s' % (i, (r.text[:300] if 'r' in dir() else '?'))}, timeout=30)
-            sys.exit(1)
-        i += 1
-r = requests.post(API, headers=H, data={'action': 'finish', 'build': BUILD, 'upload': upload_id, 'parts': str(i), 'size': str(size),
-                  'run_url': os.environ.get('RUN_URL', '')}, timeout=120)
-print(r.status_code, r.text[:300])
-if r.status_code != 200 or not r.json().get('success'):
-    requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed', 'message': 'Sèvè a refize APK la: ' + r.text[:300]}, timeout=30)
+
+
+def send(path, kind):
+    """Voye yon fichye an moso. Retounen (ok, mesaj)."""
+    size = os.path.getsize(path)
+    print('Voye', kind, path, size, 'bytes')
+    upload_id = ''
+    last = ''
+    with open(path, 'rb') as f:
+        i = 0
+        while True:
+            part = f.read(CHUNK)
+            if not part:
+                break
+            ok = False
+            for attempt in range(4):
+                try:
+                    r = requests.post(API, headers=H, data={'action': 'chunk', 'kind': kind, 'build': BUILD, 'index': str(i), 'upload': upload_id},
+                                      files={'part': ('part.bin', part, 'application/octet-stream')}, timeout=120)
+                    last = r.text[:300]
+                    if r.status_code == 200 and r.json().get('success'):
+                        upload_id = r.json().get('upload', upload_id)
+                        ok = True
+                        break
+                    print('chunk', kind, i, r.status_code, last)
+                except Exception as e:
+                    last = str(e)
+                    print('chunk', kind, i, 'error', e)
+            if not ok:
+                return False, 'Sèvè a refize %s la (moso %d): %s' % (kind.upper(), i, last)
+            i += 1
+    r = requests.post(API, headers=H, data={'action': 'finish', 'kind': kind, 'build': BUILD, 'upload': upload_id, 'parts': str(i), 'size': str(size),
+                      'run_url': os.environ.get('RUN_URL', '')}, timeout=120)
+    print(kind, 'finish', r.status_code, r.text[:300])
+    try:
+        if r.status_code == 200 and r.json().get('success'):
+            return True, ''
+    except Exception:
+        pass
+    return False, 'Sèvè a refize %s la: %s' % (kind.upper(), r.text[:300])
+
+
+# 1. AAB (Google Play) ak mapping.txt (R8) — si yo echwe, APK la toujou voye
+aabs = glob.glob('app/build/outputs/bundle/**/*.aab', recursive=True)
+if aabs:
+    ok, m = send(sorted(aabs, key=lambda a: ('release' not in a, a))[0], 'aab')
+    if not ok:
+        print('::warning title=UpTop build::' + m)
+maps = glob.glob('app/build/outputs/mapping/**/mapping.txt', recursive=True)
+if maps:
+    ok, m = send(maps[0], 'map')
+    if not ok:
+        print('::warning title=UpTop build::' + m)
+# 2. APK la (li fèmen build la nan admin)
+ok, m = send(apk, 'apk')
+if not ok:
+    requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed', 'message': m}, timeout=30)
     sys.exit(1)

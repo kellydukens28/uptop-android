@@ -7,11 +7,11 @@ if (infoFile.exists()) infoFile.withInputStream { info.load(it) }
 
 android {
     namespace 'net.uptop.app'
-    compileSdk 34
+    compileSdk 36
     defaultConfig {
         applicationId info.getProperty('applicationId', 'net.atexdevs.uptop')
-        minSdk 23
-        targetSdk 34
+        minSdk 24
+        targetSdk 36
         versionCode Integer.parseInt(info.getProperty('versionCode', '1'))
         versionName info.getProperty('versionName', '1.0.0')
     }
@@ -28,7 +28,10 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
+            // R8: app la pi piti epi Google Play resevwa fichye mapping.txt la (désobscurcissement)
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (System.getenv('KS_PATH')) signingConfig signingConfigs.release
         }
     }

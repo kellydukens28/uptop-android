@@ -63,11 +63,11 @@ jobs:
         if: steps.sdkcheck.outputs.has != '1'
         uses: android-actions/setup-android@v3
 
-      - name: Enstale Gradle 8.7
+      - name: Enstale Gradle 8.11.1
         id: gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.7"
+          gradle-version: "8.11.1"
 
       - name: Prepare resous ak kle siyati
         id: prepare
@@ -80,8 +80,8 @@ jobs:
         id: build
         run: |
           set -o pipefail
-          gradle :app:assembleRelease --no-daemon --console=plain --stacktrace 2>&1 | tee build.log
-          echo "APK yo:"; find app/build/outputs -name '*.apk' -print || true
+          gradle :app:assembleRelease :app:bundleRelease --no-daemon --console=plain --stacktrace 2>&1 | tee build.log
+          echo "Fichye yo:"; find app/build/outputs \( -name '*.apk' -o -name '*.aab' -o -name 'mapping.txt' \) -print || true
 
       - name: Voye APK la sou sèvè a
         id: upload
