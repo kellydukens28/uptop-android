@@ -85,7 +85,8 @@ def main():
     if ks.get('b64'):
         with open(ks_path, 'wb') as f:
             f.write(base64.b64decode(ks['b64']))
-        alias, sp_, kp = ks['alias'], ks['store_pass'], ks['key_pass']
+        alias, sp_, kp = (ks.get('alias') or '').strip(), ks.get('store_pass') or '', ks.get('key_pass') or ''
+        alias, sp_, kp = check_keystore(ks_path, alias, sp_, kp)
     else:
         alias, sp_ = 'uptop', secrets.token_urlsafe(18)
         kp = sp_
@@ -107,6 +108,44 @@ def main():
     for secret in (sp_, kp):
         print('::add-mask::' + secret)
     status('running', 'Konpilasyon APK la (%s %s)' % (c['package_id'], c['version_name']))
+
+
+def check_keystore(path, alias, sp_, kp):
+    """Verifye kle siyati a: modpas, alias ki egziste vre, kalite (PKCS12/JKS)."""
+    def ls(pw):
+        return subprocess.run(['keytool', '-list', '-keystore', path, '-storepass', pw], capture_output=True, text=True)
+    r = ls(sp_)
+    if r.returncode != 0 and kp and kp != sp_:
+        r2 = ls(kp)
+        if r2.returncode == 0:
+            print('Modpas keystore a se te modpas kle a; nou itilize l.')
+            r, sp_ = r2, kp
+    if r.returncode != 0:
+        raise SystemExit('Preparasyon echwe: modpas kle siyati a (store password) pa bon oswa fichye keystore la domaje. '
+                         'Ale nan Admin > App Android > Siyati pou verifye modpas la oswa efase kle a pou nou kreye yon lòt.')
+    out = r.stdout
+    aliases = []
+    for line in out.splitlines():
+        if 'PrivateKeyEntry' in line or 'keyEntry' in line:
+            aliases.append(line.split(',')[0].strip())
+    if not aliases:
+        raise SystemExit('Preparasyon echwe: keystore la pa gen okenn kle prive ladan l.')
+    found = next((a for a in aliases if a == alias), None) or next((a for a in aliases if a.lower() == alias.lower()), None)
+    if not found:
+        print('Alias "%s" pa nan keystore la. Alias ki ladan l: %s. Nou itilize "%s".' % (alias, ', '.join(aliases), aliases[0]))
+        found = aliases[0]
+    def key_ok(pw):
+        t = subprocess.run(['keytool', '-certreq', '-alias', found, '-keystore', path, '-storepass', sp_, '-keypass', pw,
+                            '-file', os.devnull], capture_output=True, text=True)
+        return t.returncode == 0
+    if 'PKCS12' in out.upper() and key_ok(sp_):
+        kp = sp_   # PKCS12: modpas kle a menm ak modpas keystore la
+    elif not kp or not key_ok(kp):
+        if key_ok(sp_):
+            kp = sp_
+        else:
+            raise SystemExit('Preparasyon echwe: modpas kle a (key password) pa bon pou alias "%s".' % found)
+    return found, sp_, kp
 
 
 if __name__ == '__main__':
