@@ -236,6 +236,8 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);   // kenbe CSS/JS/imaj an cache pou paj yo louvri pi vit
+        s.setOffscreenPreRaster(true);
         s.setUserAgentString(s.getUserAgentString() + " UpTopApp/" + BuildConfigHelper.version(this));
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -250,7 +252,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                bar.setVisibility(View.VISIBLE);
+                // Pa gen ba chajman: paj la parèt dirèkteman.
             }
 
             @Override
