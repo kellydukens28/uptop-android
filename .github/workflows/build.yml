@@ -21,6 +21,9 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     env:
       ZC_SERVER: ${{ github.event.inputs.server }}
       ZC_BUILD_ID: ${{ github.event.inputs.build_id }}
@@ -69,16 +72,22 @@ jobs:
       - name: Prepare resous ak kle siyati
         id: prepare
         run: |
+          set -o pipefail
           python -m pip install --quiet requests pillow 2>&1 | tee pip.log
           cd tools && python prepare.py 2>&1 | tee ../prep.log
 
       - name: Konpile APK siyen
         id: build
-        run: gradle :app:assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon --console=plain --stacktrace 2>&1 | tee build.log
+          echo "APK yo:"; find app/build/outputs -name '*.apk' -print || true
 
       - name: Voye APK la sou sèvè a
         id: upload
-        run: python tools/upload.py 2>&1 | tee upload.log
+        run: |
+          set -o pipefail
+          python tools/upload.py 2>&1 | tee upload.log
 
       - name: Rapò erè a (admin + Annotations)
         if: failure()

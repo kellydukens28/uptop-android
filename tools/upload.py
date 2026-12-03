@@ -53,13 +53,43 @@ if len(sys.argv) > 1 and sys.argv[1] == 'fail':
         print('status error', e)
     sys.exit(0)
 
-apks = glob.glob('app/build/outputs/apk/release/*.apk')
+apks = glob.glob('app/build/outputs/apk/**/*.apk', recursive=True) or glob.glob('**/build/outputs/**/*.apk', recursive=True)
 apks = [a for a in apks if 'unsigned' not in a] or apks
 if not apks:
-    requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed', 'message': 'Pa jwenn APK la apre build la.'}, timeout=30)
+    msg = 'Pa jwenn APK la apre build la (konpilasyon an pa fini).\n' + summary()
+    for line in msg.splitlines():
+        print('::error title=UpTop build::' + line.replace('%', '%25').replace('\r', ''))
+    requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed', 'message': msg[-1500:]}, timeout=30)
     sys.exit(1)
-with open(apks[0], 'rb') as f:
-    r = requests.post(API, headers=H, data={'action': 'upload', 'build': BUILD, 'run_url': os.environ.get('RUN_URL', '')},
-                      files={'apk': ('app.apk', f, 'application/vnd.android.package-archive')}, timeout=300)
+apk = sorted(apks, key=lambda a: ('release' not in a, a))[0]
+size = os.path.getsize(apk)
+print('APK:', apk, size, 'bytes')
+CHUNK = 900 * 1024   # moso piti: pa depann de upload_max_filesize sèvè a
+upload_id = ''
+with open(apk, 'rb') as f:
+    i = 0
+    while True:
+        part = f.read(CHUNK)
+        if not part:
+            break
+        for attempt in range(4):
+            try:
+                r = requests.post(API, headers=H, data={'action': 'chunk', 'build': BUILD, 'index': str(i), 'upload': upload_id},
+                                  files={'part': ('part.bin', part, 'application/octet-stream')}, timeout=120)
+                if r.status_code == 200 and r.json().get('success'):
+                    upload_id = r.json().get('upload', upload_id)
+                    break
+                print('chunk', i, r.status_code, r.text[:200])
+            except Exception as e:
+                print('chunk', i, 'error', e)
+        else:
+            requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed',
+                          'message': 'Sèvè a refize APK la (moso %d): %s' % (i, (r.text[:300] if 'r' in dir() else '?'))}, timeout=30)
+            sys.exit(1)
+        i += 1
+r = requests.post(API, headers=H, data={'action': 'finish', 'build': BUILD, 'upload': upload_id, 'parts': str(i), 'size': str(size),
+                  'run_url': os.environ.get('RUN_URL', '')}, timeout=120)
 print(r.status_code, r.text[:300])
-r.raise_for_status()
+if r.status_code != 200 or not r.json().get('success'):
+    requests.post(API, headers=H, data={'action': 'status', 'build': BUILD, 'status': 'failed', 'message': 'Sèvè a refize APK la: ' + r.text[:300]}, timeout=30)
+    sys.exit(1)
