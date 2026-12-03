@@ -1,0 +1,43 @@
+plugins { id 'com.android.application' }
+
+// Enfòmasyon build yo soti nan app/build-info.properties (kreye pa tools/prepare.py apati admin UpTop la).
+def info = new Properties()
+def infoFile = file('build-info.properties')
+if (infoFile.exists()) infoFile.withInputStream { info.load(it) }
+
+android {
+    namespace 'net.uptop.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId info.getProperty('applicationId', 'net.atexdevs.uptop')
+        minSdk 23
+        targetSdk 34
+        versionCode Integer.parseInt(info.getProperty('versionCode', '1'))
+        versionName info.getProperty('versionName', '1.0.0')
+    }
+    signingConfigs {
+        release {
+            def ks = System.getenv('KS_PATH')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('KS_PASS')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASS')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('KS_PATH')) signingConfig signingConfigs.release
+        }
+    }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

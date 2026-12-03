@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UpTop</string>
+    <string name="base_url">https://uptop.atexdevs.net</string>
+    <string name="start_path">/frontend/dashboard.php</string>
+    <string name="splash_text">Fè lajan ak referans</string>
+    <string name="channel_name">Notifikasyon UpTop</string>
+    <string name="realtime_text">Notifikasyon an tan reyèl aktif</string>
+    <string name="offline_text">Pa gen koneksyon entènèt. Tcheke koneksyon ou epi eseye ankò.</string>
+    <string name="retry">Eseye ankò</string>
+    <color name="splash_bg">#1F5EFF</color>
+    <color name="splash_text">#FFFFFF</color>
+    <color name="brand">#0B1430</color>
+    <color name="notif_color">#1F5EFF</color>
+    <integer name="splash_ms">1500</integer>
+</resources>

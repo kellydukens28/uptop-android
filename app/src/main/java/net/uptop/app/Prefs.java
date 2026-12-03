@@ -1,0 +1,31 @@
+package net.uptop.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** Done app la kenbe sou telefòn nan (token aparèy, dènye notifikasyon, mòd tan reyèl). */
+final class Prefs {
+    private static SharedPreferences sp(Context c) {
+        return c.getApplicationContext().getSharedPreferences("uptop", Context.MODE_PRIVATE);
+    }
+    static String token(Context c) { return sp(c).getString("token", ""); }
+    static void setToken(Context c, String t) {
+        // Nouvo token = nouvo kont: nou rekòmanse kontè notifikasyon yo.
+        sp(c).edit().putString("token", t == null ? "" : t).putLong("last_id", 0L).putBoolean("primed", false).apply();
+    }
+    static boolean primed(Context c) { return sp(c).getBoolean("primed", false); }
+    static void setPrimed(Context c) { sp(c).edit().putBoolean("primed", true).apply(); }
+    static long lastId(Context c) { return sp(c).getLong("last_id", 0L); }
+    static void setLastId(Context c, long id) { sp(c).edit().putLong("last_id", id).apply(); }
+    static boolean realtime(Context c) { return sp(c).getBoolean("realtime", false); }
+    static void setRealtime(Context c, boolean on) { sp(c).edit().putBoolean("realtime", on).apply(); }
+    static int interval(Context c) { return sp(c).getInt("interval", 30); }
+    static void setInterval(Context c, int s) { sp(c).edit().putInt("interval", Math.max(15, Math.min(300, s))).apply(); }
+    /** Lang itilizatè a (ht/fr/en) pou paj san koneksyon an. */
+    static String lang(Context c) { return sp(c).getString("lang", ""); }
+    static void setLang(Context c, String l) { if (l != null && l.matches("ht|fr|en")) sp(c).edit().putString("lang", l).apply(); }
+    /** Konbyen segonn an aryè plan anvan app la mande PIN ankò (-1 = pa janm). */
+    static int lockSeconds(Context c) { return sp(c).getInt("lock", 120); }
+    static void setLockSeconds(Context c, int s) { sp(c).edit().putInt("lock", Math.max(-1, s)).apply(); }
+    private Prefs() {}
+}
