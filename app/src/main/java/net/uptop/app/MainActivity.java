@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 42;
 
     private WebView web;
+    private FrameLayout root;
     private View splash;
     private WebView offline;
     private long pausedAt = 0L;
@@ -58,8 +59,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Notifier.channels(this);
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(getColor(R.color.splash_bg));
+        root = new FrameLayout(this);
+        applyStatusBar();
 
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#F3F6F5"));
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
         splash = buildSplash();
         root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        applyStatusBar();
         // Android 15+ (targetSdk 35/36): app la desinen anba ba sistèm yo; nou kite plas pou yo ak pou klavye a.
         if (Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -90,8 +92,14 @@ public class MainActivity extends Activity {
         }
 
         setupWeb();
+        // Aparans a distans: telechaje dènye koulè yo (yo aplike touswit sou ba estati a, epi splash la pwochen fwa).
+        new Thread(new Runnable() {
+            @Override public void run() {
+                if (RemoteConfig.refresh(getApplicationContext())) ui.post(new Runnable() { @Override public void run() { applyStatusBar(); } });
+            }
+        }).start();
         String start = Api.base(this) + getString(R.string.start_path);
-        String open = getIntent() != null ? getIntent().getStringExtra("open_url") : null;
+        String open = trustedOpenUrl(getIntent());
         if (state != null) web.restoreState(state);
         else {
             String first = resolve(open, start);
@@ -105,20 +113,55 @@ public class MainActivity extends Activity {
         if (!Prefs.token(this).isEmpty()) { NotifyJob.schedule(this); RealtimeService.sync(this); }
     }
 
+    /** Koulè ba estati a (ak ba navigasyon an) soti nan konfig a distans lan. */
+    @SuppressWarnings("deprecation")
+    private void applyStatusBar() {
+        int c = RemoteConfig.color(this, "status_bg", R.color.splash_bg);
+        if (root != null) root.setBackgroundColor(c);
+        boolean darkIcons = RemoteConfig.darkStatusIcons(this);
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(c);
+            getWindow().setNavigationBarColor(c);
+        }
+        if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
+            int m = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(darkIcons ? m : 0, m);
+        } else if (Build.VERSION.SDK_INT >= 26) {
+            View d = getWindow().getDecorView();
+            int f = d.getSystemUiVisibility();
+            f = darkIcons ? (f | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+                          : (f & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            d.setSystemUiVisibility(f);
+        }
+    }
+
+    /** Rele yon fonksyon JS (non an verifye) ak agiman JSON. */
+    private void jsCallback(final String cb, final boolean ok, final String value, final String error) {
+        if (cb == null || !cb.matches("^[A-Za-z_$][A-Za-z0-9_$]{0,40}$")) return;
+        final String js = "(function(){var f=window['" + cb + "'];if(typeof f==='function')f(" + ok + "," + org.json.JSONObject.quote(value == null ? "" : value)
+                + "," + org.json.JSONObject.quote(error == null ? "" : error) + ");})()";
+        ui.post(new Runnable() { @Override public void run() { web.evaluateJavascript(js, null); } });
+    }
+
+    private boolean onOwnPage() {
+        String u = web.getUrl();
+        return u != null && isOwnUrl(u);
+    }
+
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private View buildSplash() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setGravity(Gravity.CENTER);
-        l.setBackgroundColor(getColor(R.color.splash_bg));
+        l.setBackgroundColor(RemoteConfig.color(this, "splash_bg", R.color.splash_bg));
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.splash_logo);
         logo.setAdjustViewBounds(true);
         l.addView(logo, new LinearLayout.LayoutParams(dp(120), dp(120)));
         TextView name = new TextView(this);
         name.setText(R.string.app_name);
-        name.setTextColor(getColor(R.color.splash_text));
+        name.setTextColor(RemoteConfig.color(this, "splash_text_color", R.color.splash_text));
         name.setTextSize(26);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setGravity(Gravity.CENTER);
@@ -126,8 +169,8 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(18);
         l.addView(name, lp);
         TextView tag = new TextView(this);
-        tag.setText(R.string.splash_text);
-        tag.setTextColor(getColor(R.color.splash_text));
+        tag.setText(RemoteConfig.text(this, "splash_text", getString(R.string.splash_text)));
+        tag.setTextColor(RemoteConfig.color(this, "splash_text_color", R.color.splash_text));
         tag.setAlpha(0.75f);
         tag.setTextSize(14);
         tag.setGravity(Gravity.CENTER);
@@ -144,6 +187,9 @@ public class MainActivity extends Activity {
         WebView w = new WebView(this);
         w.setBackgroundColor(Color.parseColor("#F3F6F5"));
         w.getSettings().setJavaScriptEnabled(true);
+        w.getSettings().setAllowContentAccess(false);
+        w.getSettings().setAllowFileAccessFromFileURLs(false);
+        w.getSettings().setAllowUniversalAccessFromFileURLs(false);
         w.addJavascriptInterface(new OfflineBridge(), "ZoOffline");
         w.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
@@ -162,8 +208,8 @@ public class MainActivity extends Activity {
 
     private void showOffline() {
         if (offline.getVisibility() == View.VISIBLE) return;
-        offline.loadUrl("file:///android_asset/offline.html?lang=" + userLang() + "&brand=" + hex(getColor(R.color.brand))
-                + "&accent=" + hex(getColor(R.color.notif_color)) + "&name=" + Uri.encode(getString(R.string.app_name)));
+        offline.loadUrl("file:///android_asset/offline.html?lang=" + userLang() + "&brand=" + hex(RemoteConfig.color(this, "brand", R.color.brand))
+                + "&accent=" + hex(RemoteConfig.color(this, "notif_color", R.color.notif_color)) + "&name=" + Uri.encode(getString(R.string.app_name)));
         offline.setAlpha(0f);
         offline.setVisibility(View.VISIBLE);
         offline.animate().alpha(1f).setDuration(250).start();
@@ -231,10 +277,52 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /**
+     * Sekirite (Cross-App Scripting): MainActivity louvri lè lòt app voye l yon Intent.
+     * Nou aksepte "open_url" sèlman si se notifikasyon pa nou ki kreye l (siyati HMAC ak kle sekrè aparèy la).
+     */
+    private String trustedOpenUrl(Intent in) {
+        if (in == null) return null;
+        String url;
+        String sig;
+        try {
+            url = in.getStringExtra("open_url");
+            sig = in.getStringExtra("open_sig");
+        } catch (Exception e) {
+            return null;   // Bundle move fòm
+        }
+        if (url == null || url.isEmpty() || sig == null || sig.isEmpty()) return null;
+        String want = Notifier.sign(this, url);
+        if (want.isEmpty() || !java.security.MessageDigest.isEqual(want.getBytes(), sig.getBytes())) return null;
+        return isOwnUrl(resolve(url, null)) ? url : null;
+    }
+
+    /** Vre sèlman pou https://<domèn UpTop la>/... (pa javascript:, file:, content:, intent:, lòt sit). */
+    private boolean isOwnUrl(String u) {
+        if (u == null) return false;
+        try {
+            Uri a = Uri.parse(u);
+            Uri b = Uri.parse(Api.base(this));
+            if (!"https".equalsIgnoreCase(a.getScheme())) return false;
+            if (a.getHost() == null || !a.getHost().equalsIgnoreCase(b.getHost())) return false;
+            if (a.getPort() != b.getPort()) return false;
+            if (a.getUserInfo() != null) return false;
+            String bp = b.getPath() == null ? "" : b.getPath();
+            String ap = a.getPath() == null ? "" : a.getPath();
+            return bp.isEmpty() || bp.equals("/") || ap.startsWith(bp.endsWith("/") ? bp : bp + "/") || ap.equals(bp);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private String resolve(String url, String fallback) {
         if (url == null || url.isEmpty()) return fallback;
-        if (url.startsWith("http://") || url.startsWith("https://")) return url;
-        return Api.base(this) + "/" + (url.startsWith("/") ? url.substring(1) : url);
+        String r;
+        if (url.startsWith("https://")) r = url;
+        else if (url.matches("^[A-Za-z][A-Za-z0-9+.-]*:.*")) return fallback;   // javascript:, file:, intent:, http:, elatriye
+        else if (url.startsWith("//")) return fallback;
+        else r = Api.base(this) + "/" + (url.startsWith("/") ? url.substring(1) : url);
+        return isOwnUrl(r) ? r : fallback;
     }
 
     private void setupWeb() {
@@ -243,7 +331,10 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
-        s.setAllowContentAccess(true);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setGeolocationEnabled(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
@@ -332,8 +423,8 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        String open = intent.getStringExtra("open_url");
-        if (open != null && !open.isEmpty()) web.loadUrl(resolve(open, Api.base(this)));
+        String open = trustedOpenUrl(intent);
+        if (open != null) web.loadUrl(resolve(open, Api.base(this)));
     }
 
     @Override
@@ -447,5 +538,39 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void requestNotifications() { ui.post(new Runnable() { @Override public void run() { askNotifPermission(); } }); }
+
+        /* ---------- Sekirite avanse (biometrik) ---------- */
+        @JavascriptInterface
+        public String bioStatus() {
+            return Biometric.availability(MainActivity.this) + (Biometric.enrolled(MainActivity.this) ? ":on" : ":off");
+        }
+
+        @JavascriptInterface
+        public void bioEnable(final String token, final String title, final String sub, final String cb) {
+            if (token == null || token.length() < 32 || token.length() > 200) { jsCallback(cb, false, "", "bad_token"); return; }
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    if (!onOwnPage()) return;
+                    Biometric.enable(MainActivity.this, token, title, sub, new Biometric.Result() {
+                        @Override public void done(boolean ok, String v, String err) { jsCallback(cb, ok, "", err); }
+                    });
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void bioUnlock(final String title, final String sub, final String cb) {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    if (!onOwnPage()) return;
+                    Biometric.unlock(MainActivity.this, title, sub, new Biometric.Result() {
+                        @Override public void done(boolean ok, String v, String err) { jsCallback(cb, ok, v, err); }
+                    });
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void bioClear() { Biometric.clear(MainActivity.this); }
     }
 }

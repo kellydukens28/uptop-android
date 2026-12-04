@@ -9,6 +9,20 @@ final class Prefs {
         return c.getApplicationContext().getSharedPreferences("uptop", Context.MODE_PRIVATE);
     }
     static String token(Context c) { return sp(c).getString("token", ""); }
+
+    /** Kle sekrè aparèy la pou siyen lyen notifikasyon yo (lòt app pa ka konnen l). */
+    static synchronized String intentKey(Context c) {
+        String k = sp(c).getString("intent_key", "");
+        if (k.length() < 32) {
+            byte[] b = new byte[32];
+            new java.security.SecureRandom().nextBytes(b);
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            k = sb.toString();
+            sp(c).edit().putString("intent_key", k).commit();
+        }
+        return k;
+    }
     static void setToken(Context c, String t) {
         // Nouvo token = nouvo kont: nou rekòmanse kontè notifikasyon yo.
         sp(c).edit().putString("token", t == null ? "" : t).putLong("last_id", 0L).putBoolean("primed", false).apply();
