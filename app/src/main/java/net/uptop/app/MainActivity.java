@@ -59,8 +59,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Notifier.channels(this);
+        CrashLog.install(this);
         root = new FrameLayout(this);
-        applyStatusBar();
+        root.setBackgroundColor(RemoteConfig.color(this, "status_bg", R.color.splash_bg));
 
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#F3F6F5"));
@@ -95,6 +96,7 @@ public class MainActivity extends Activity {
         // Aparans a distans: telechaje dènye koulè yo (yo aplike touswit sou ba estati a, epi splash la pwochen fwa).
         new Thread(new Runnable() {
             @Override public void run() {
+                CrashLog.upload(getApplicationContext());
                 if (RemoteConfig.refresh(getApplicationContext())) ui.post(new Runnable() { @Override public void run() { applyStatusBar(); } });
             }
         }).start();
@@ -116,6 +118,12 @@ public class MainActivity extends Activity {
     /** Koulè ba estati a (ak ba navigasyon an) soti nan konfig a distans lan. */
     @SuppressWarnings("deprecation")
     private void applyStatusBar() {
+        try { applyStatusBarUnsafe(); } catch (Throwable t) { CrashLog.save(this, t, "applyStatusBar"); }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyStatusBarUnsafe() {
+        getWindow().getDecorView();   // kreye "decor" a anvan getInsetsController() (sinon NullPointerException)
         int c = RemoteConfig.color(this, "status_bg", R.color.splash_bg);
         if (root != null) root.setBackgroundColor(c);
         boolean darkIcons = RemoteConfig.darkStatusIcons(this);
