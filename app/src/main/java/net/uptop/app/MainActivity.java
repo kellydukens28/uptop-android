@@ -3,7 +3,9 @@ package net.uptop.app;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.provider.Settings;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
@@ -27,6 +29,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -43,6 +46,8 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 41;
     private static final int REQ_NOTIF = 42;
+    private static final int REQ_MIC = 43;
+    private PermissionRequest pendingMic;
 
     private WebView web;
     private FrameLayout root;
@@ -381,6 +386,26 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            /** Mikwo pou mesaj vokal chat jwèt la (sèlman pou paj UpTop). */
+            @Override
+            public void onPermissionRequest(final PermissionRequest req) {
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        boolean audio = false;
+                        for (String r : req.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) audio = true;
+                        if (!audio || req.getOrigin() == null || !isOwnUrl(req.getOrigin().toString().replaceAll("/$", "") + "/")) { req.deny(); return; }
+                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                        } else {
+                            if (pendingMic != null) pendingMic.deny();
+                            pendingMic = req;
+                            ignoreNextResume = true;
+                            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                        }
+                    }
+                });
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
@@ -492,6 +517,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void showMicSettingsDialog() {
+        try {
+            new AlertDialog.Builder(this)
+                .setTitle("Mikwo a bloke")
+                .setMessage("Pou voye mesaj vokal, pèmèt UpTop itilize mikwo a nan paramèt telefòn ou.")
+                .setPositiveButton("Louvri paramèt", (d, w) -> {
+                    try {
+                        ignoreNextResume = true;
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                    } catch (Exception ignored) {}
+                })
+                .setNegativeButton("Pita", null)
+                .show();
+        } catch (Exception ignored) {}
+    }
+
     private void askNotifPermission() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ignoreNextResume = true;
@@ -506,6 +547,20 @@ public class MainActivity extends Activity {
     }
 
     /** Fonksyon sit la ka rele: window.UpTopApp.setToken(...) */
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == REQ_MIC && pendingMic != null) {
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else {
+                pendingMic.deny();
+                // Si moun nan te refize "pou tout tan", Android pa montre fenèt la ankò: ofri l louvri paramèt app la
+                if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) showMicSettingsDialog();
+            }
+            pendingMic = null;
+        }
+    }
+
     private class Bridge {
         @JavascriptInterface
         public void setToken(final String token) {
