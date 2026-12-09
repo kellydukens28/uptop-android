@@ -41,5 +41,12 @@ final class Prefs {
     /** Konbyen segonn an aryè plan anvan app la mande PIN ankò (-1 = pa janm). */
     static int lockSeconds(Context c) { return sp(c).getInt("lock", 120); }
     static void setLockSeconds(Context c, int s) { sp(c).edit().putInt("lock", Math.max(-1, s)).apply(); }
+    /** Otorizasyon kliyan an kite limen nan app la (kamera, mikwo, notif). Pa defo: wi. */
+    static boolean permOn(Context c, String k) { return sp(c).getBoolean("perm_on_" + k, true); }
+    static void setPermOn(Context c, String k, boolean on) { sp(c).edit().putBoolean("perm_on_" + k, on).apply(); }
+    static boolean permAsked(Context c, String k) { return sp(c).getBoolean("perm_asked_" + k, false); }
+    static void setPermAsked(Context c, String k) { sp(c).edit().putBoolean("perm_asked_" + k, true).apply(); }
+    static long permSheetAt(Context c) { return sp(c).getLong("perm_sheet_at", 0L); }
+    static void setPermSheetAt(Context c, long t) { sp(c).edit().putLong("perm_sheet_at", t).apply(); }
     private Prefs() {}
 }

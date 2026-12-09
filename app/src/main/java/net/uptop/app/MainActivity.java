@@ -54,6 +54,35 @@ public class MainActivity extends Activity {
     private static final int REQ_FILECAM = 44;
     private PermissionRequest pendingMic;
     private String[] pendingRes;
+    private PermSheet perms;
+    private boolean startupPermChecked = false;
+
+    private PermSheet perms() {
+        if (perms == null) perms = new PermSheet(this, new PermSheet.Host() {
+            @Override public void permRequest(String[] p, int code) { ignoreNextResume = true; requestPermissions(p, code); }
+            @Override public boolean permVisible(String key) {
+                if (PermSheet.CAMERA.equals(key)) return RemoteConfig.perm(MainActivity.this, "camera", true);
+                if (PermSheet.MIC.equals(key)) return RemoteConfig.perm(MainActivity.this, "mic", true);
+                return true;
+            }
+            @Override public String tr(String ht, String fr, String en) { return L3(ht, fr, en); }
+        });
+        return perms;
+    }
+
+    /** Lè app la louvri: si gen otorizasyon ki poko limen, nou montre fenèt la anba (maks 1 fwa chak 24 è). */
+    private void maybeStartupPerms() {
+        if (startupPermChecked) return;
+        startupPermChecked = true;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || perms().isShowing()) return;
+                if (!perms().anyOff()) return;
+                if (System.currentTimeMillis() - Prefs.permSheetAt(MainActivity.this) < 24L * 3600 * 1000) return;
+                perms().show(null, null);
+            }
+        }, 1200);
+    }
     private java.io.File captureFile;
     private boolean pendingCaptureOnly;
 
@@ -504,6 +533,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
+                if (isOwnUrl(url) && !url.contains("unlock") && !url.contains("login")) maybeStartupPerms();
                 final long min = getResources().getInteger(R.integer.splash_ms);
                 ui.postDelayed(new Runnable() { @Override public void run() { hideSplash(); } }, min);
             }
@@ -558,9 +588,11 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { }
                 boolean cam = wantsImage && RemoteConfig.perm(MainActivity.this, "camera", true);
                 pendingCaptureOnly = cam && params.isCaptureEnabled();
-                if (cam && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                    ignoreNextResume = true;
-                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_FILECAM);
+                if (cam && !PermSheet.usable(MainActivity.this, PermSheet.CAMERA)) {
+                    // Kamera poko otorize: fenèt Otorizasyon an monte; apre li fèmen nou louvri galri/kamera a.
+                    perms().show(PermSheet.CAMERA, new Runnable() {
+                        @Override public void run() { if (fileCb != null) openChooser(PermSheet.usable(MainActivity.this, PermSheet.CAMERA)); }
+                    });
                     return true;
                 }
                 return openChooser(cam);
@@ -582,28 +614,42 @@ public class MainActivity extends Activity {
         boolean trusted = own || (origin.startsWith("https://") && RemoteConfig.cameraHost(this, o.getHost()));
         java.util.ArrayList<String> ok = new java.util.ArrayList<>();
         java.util.ArrayList<String> need = new java.util.ArrayList<>();
+        boolean ask = false; String focusKey = null;
         for (String r : req.getResources()) {
             boolean allow = false;
-            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) allow = trusted && RemoteConfig.perm(this, "camera", true);
-            else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) allow = trusted && RemoteConfig.perm(this, "mic", true);
+            String key = null;
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) { allow = trusted && RemoteConfig.perm(this, "camera", true); key = PermSheet.CAMERA; }
+            else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) { allow = trusted && RemoteConfig.perm(this, "mic", true); key = PermSheet.MIC; }
             if (!allow) continue;
             ok.add(r);
-            String ap = androidPerm(r);
-            if (ap != null && checkSelfPermission(ap) != PackageManager.PERMISSION_GRANTED && !need.contains(ap)) need.add(ap);
+            if (!PermSheet.usable(this, key)) { ask = true; if (focusKey == null || PermSheet.CAMERA.equals(key)) focusKey = key; }
         }
         if (ok.isEmpty()) { req.deny(); return; }
-        if (need.isEmpty()) { req.grant(ok.toArray(new String[0])); return; }
+        if (!ask) { req.grant(ok.toArray(new String[0])); return; }
+        // Yon paj mande kamera/mikwo men li poko otorize (oswa kliyan an etenn li): fenèt Otorizasyon an monte anba.
         if (pendingMic != null) pendingMic.deny();
         pendingMic = req;
         pendingRes = ok.toArray(new String[0]);
-        ignoreNextResume = true;
-        requestPermissions(need.toArray(new String[0]), REQ_MIC);
+        perms().show(focusKey, new Runnable() { @Override public void run() { finishMediaRequest(); } });
+    }
+
+    /** Apre fenèt Otorizasyon an fèmen: nou bay paj la sa ki otorize, nou refize rès la. */
+    private void finishMediaRequest() {
+        PermissionRequest req = pendingMic; String[] res = pendingRes;
+        pendingMic = null; pendingRes = null;
+        if (req == null) return;
+        java.util.ArrayList<String> ok = new java.util.ArrayList<>();
+        for (String r : res == null ? new String[0] : res) {
+            String key = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) ? PermSheet.CAMERA : PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) ? PermSheet.MIC : null;
+            if (key != null && PermSheet.usable(this, key)) ok.add(r);
+        }
+        try { if (ok.isEmpty()) req.deny(); else req.grant(ok.toArray(new String[0])); } catch (Exception ignored) { }
     }
 
     /** Louvri galri a (ak kamera a si li pèmèt). Foto kamera a rete nan kach prive app la. */
     private boolean openChooser(boolean withCamera) {
         Intent camI = null;
-        if (withCamera && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        if (withCamera && PermSheet.usable(this, PermSheet.CAMERA)) {
             try {
                 java.io.File dir = new java.io.File(getCacheDir(), "capture");
                 if (!dir.isDirectory()) dir.mkdirs();
@@ -686,6 +732,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (web == null || offline == null) return;
         web.onResume();
+        if (perms != null) perms.refresh();
         if (ignoreNextResume) ignoreNextResume = false; else maybeLock();
         pausedAt = 0L;
         // Lè app la louvri, nou tcheke notifikasyon yo tousuit, epi chak kèk segonn pandan li rete louvri.
@@ -712,6 +759,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (perms != null) perms.dismiss();
         try {
             if (netCb != null && Build.VERSION.SDK_INT >= 24) ((ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb);
         } catch (Exception ignored) { }
@@ -752,10 +800,8 @@ public class MainActivity extends Activity {
     }
 
     private void askNotifPermission() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            ignoreNextResume = true;
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
-        }
+        // Notifikasyon poko otorize: fenèt Otorizasyon an (pa fenèt Android la dirèkteman). Si kliyan an etenn yo, nou respekte sa.
+        if (!PermSheet.sysGranted(this, PermSheet.NOTIF) && Prefs.permOn(this, PermSheet.NOTIF) && !perms().isShowing()) perms().show(PermSheet.NOTIF, null);
     }
 
     /** Bouton "Eseye ankò" paj san koneksyon an. */
@@ -768,6 +814,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
+        if (code == PermSheet.REQ) { if (this.perms != null) this.perms.refresh(); return; }
         if (code == REQ_MIC && pendingMic != null) {
             java.util.ArrayList<String> ok = new java.util.ArrayList<>();
             boolean blocked = false;
@@ -826,6 +873,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() { return BuildConfigHelper.version(MainActivity.this); }
+
+        /** Meni Paramèt sit la: louvri fenèt Otorizasyon app la. */
+        @JavascriptInterface
+        public void openPermissions() { ui.post(new Runnable() { @Override public void run() { perms().show(null, null); } }); }
+
+        @JavascriptInterface
+        public String permSummary() { return perms().summaryJson(); }
 
         @JavascriptInterface
         public void requestNotifications() { ui.post(new Runnable() { @Override public void run() { askNotifPermission(); } }); }
