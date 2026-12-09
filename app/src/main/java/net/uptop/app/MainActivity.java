@@ -27,6 +27,10 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.view.View;
 import android.view.ViewGroup;
+import android.app.DownloadManager;
+import android.os.Environment;
+import android.webkit.URLUtil;
+import android.widget.Toast;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -47,7 +51,11 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 41;
     private static final int REQ_NOTIF = 42;
     private static final int REQ_MIC = 43;
+    private static final int REQ_FILECAM = 44;
     private PermissionRequest pendingMic;
+    private String[] pendingRes;
+    private java.io.File captureFile;
+    private boolean pendingCaptureOnly;
 
     private WebView web;
     private FrameLayout root;
@@ -64,11 +72,95 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Notifier.channels(this);
+        CaptureProvider.cleanup(this);
         CrashLog.install(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(RemoteConfig.color(this, "status_bg", R.color.splash_bg));
 
-        web = new WebView(this);
+        // Kèk telefòn (Android 9-12) kenbe ansyen pwosesis app la tankou "zonbi" pandan yon ti moman: WebView
+        // refize demare paske kadna dosye done li a toujou kenbe. Olye app la fèmen (crash), nou tann epi eseye ankò.
+        try {
+            web = new WebView(this);
+        } catch (RuntimeException e) {
+            if (!isWebViewLockError(e)) throw e;
+            startCreate = state;
+            showWebViewWait();
+            retryWebView(1);
+            return;
+        }
+        finishCreate(state);
+    }
+
+    private Bundle startCreate;
+    private static final int WV_MAX_TRIES = 8;
+
+    private static boolean isWebViewLockError(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = String.valueOf(t.getMessage());
+            if (m.contains("data directory") || m.contains("558377") || m.contains("AwDataDirLock") || m.contains("lock owner")) return true;
+        }
+        return false;
+    }
+
+    /** Ekran tann (splash) pandan nou ap eseye demare WebView ankò. */
+    private void showWebViewWait() {
+        root.removeAllViews();
+        splash = buildSplash();
+        root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+    }
+
+    private void retryWebView(final int attempt) {
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isFinishing()) return;
+                try {
+                    web = new WebView(MainActivity.this);
+                } catch (RuntimeException e) {
+                    web = null;
+                    if (attempt < WV_MAX_TRIES) { retryWebView(attempt + 1); return; }
+                    showWebViewFailed();
+                    return;
+                }
+                root.removeAllViews();
+                finishCreate(startCreate);
+                ui.removeCallbacks(fgPoll);
+                ui.post(fgPoll);
+            }
+        }, Math.min(2500, 400L * attempt));
+    }
+
+    /** Si WebView toujou pa ka demare: eksplike kliyan an, epi ba l yon bouton pou fèmen app la nèt. */
+    private void showWebViewFailed() {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        int pad = (int) (28 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+        box.setBackgroundColor(Color.parseColor("#F3F6F5"));
+        android.widget.TextView t = new android.widget.TextView(this);
+        t.setText("App la poko ka louvri. Peze bouton anba a pou fèmen l nèt, epi louvri l ankò. Si sa pa mache, rekòmanse telefòn ou.");
+        t.setTextColor(Color.parseColor("#0F172A"));
+        t.setTextSize(16);
+        t.setGravity(Gravity.CENTER);
+        box.addView(t);
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText("Fèmen app la");
+        b.setAllCaps(false);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                finishAndRemoveTask();
+                ui.postDelayed(new Runnable() { @Override public void run() { android.os.Process.killProcess(android.os.Process.myPid()); } }, 250);
+            }
+        });
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-2, -2);
+        lp.topMargin = pad;
+        box.addView(b, lp);
+        root.removeAllViews();
+        root.addView(box, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void finishCreate(Bundle state) {
         web.setBackgroundColor(Color.parseColor("#F3F6F5"));
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
@@ -118,6 +210,41 @@ public class MainActivity extends Activity {
         // Splash la disparèt apre tan minimòm lan, menm si paj la poko fin chaje (maksimòm 6 s).
         ui.postDelayed(new Runnable() { @Override public void run() { hideSplash(); } }, 6000);
         if (!Prefs.token(this).isEmpty()) { NotifyJob.schedule(this); RealtimeService.sync(this); }
+        ui.postDelayed(new Runnable() { @Override public void run() { checkInstallSource(); } }, 5000);
+    }
+
+    /**
+     * App ki enstale andeyò Play Store (APK sit la / admin) siyen ak yon lòt kle pase vèsyon Play Store la
+     * (Google resiyen app yo). Android refize mete l ajou depi Play Store → fòk moun nan dezenstale l YON SÈL FWA.
+     * Nou eksplike sa yon sèl fwa, epi nou voye l sou Play Store.
+     */
+    @SuppressWarnings("deprecation")
+    private void checkInstallSource() {
+        try {
+            if (isFinishing()) return;
+            android.content.SharedPreferences p = getSharedPreferences("uptop_install", MODE_PRIVATE);
+            if (p.getBoolean("play_hint_shown", false)) return;
+            String inst = null;
+            try {
+                if (Build.VERSION.SDK_INT >= 30) inst = getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName();
+                else inst = getPackageManager().getInstallerPackageName(getPackageName());
+            } catch (Exception ignored) {}
+            if ("com.android.vending".equals(inst) || "com.google.android.feedback".equals(inst)) { p.edit().putBoolean("play_hint_shown", true).apply(); return; }
+            p.edit().putBoolean("play_hint_shown", true).apply();
+            new AlertDialog.Builder(this)
+                .setTitle(L3("Enstale UpTop nan Play Store", "Installez UpTop depuis le Play Store", "Install UpTop from the Play Store"))
+                .setMessage(L3("Vèsyon UpTop sa a pa soti nan Play Store, kidonk Play Store p ap ka mete l ajou.\n\nPou tout mizajou yo enstale otomatikman: dezenstale app sa a yon sèl fwa, epi enstale UpTop nan Play Store. Kont ou ak lajan ou pa chanje, ou jis bezwen konekte ankò.",
+                    "Cette version d’UpTop ne vient pas du Play Store, donc le Play Store ne pourra pas la mettre à jour.\n\nPour que toutes les mises à jour s’installent automatiquement : désinstallez cette application une seule fois, puis installez UpTop depuis le Play Store. Votre compte et votre argent ne changent pas, vous devrez seulement vous reconnecter.",
+                    "This version of UpTop did not come from the Play Store, so the Play Store cannot update it.\n\nTo get every update automatically: uninstall this app once, then install UpTop from the Play Store. Your account and your money stay the same, you just need to log in again."))
+                .setPositiveButton(L3("Louvri Play Store", "Ouvrir le Play Store", "Open Play Store"), (d, w) -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + getPackageName()))); }
+                    catch (Exception e) {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + getPackageName()))); } catch (Exception ignored) {}
+                    }
+                })
+                .setNegativeButton(L3("Pita", "Plus tard", "Later"), null)
+                .show();
+        } catch (Exception ignored) {}
     }
 
     /** Koulè ba estati a (ak ba navigasyon an) soti nan konfig a distans lan. */
@@ -209,6 +336,8 @@ public class MainActivity extends Activity {
         });
         return w;
     }
+
+    private String L3(String ht, String fr, String en) { String l = userLang(); return "fr".equals(l) ? fr : "en".equals(l) ? en : ht; }
 
     private String userLang() {
         String l = Prefs.lang(this);
@@ -385,44 +514,126 @@ public class MainActivity extends Activity {
             }
         });
 
+        // Telechajman (egz. mesaj vokal tikè / chat): sere fichye a nan Downloads ak sesyon itilizatè a
+        web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            try {
+                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+                String name = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(url));
+                String ck = CookieManager.getInstance().getCookie(url);
+                if (ck != null) rq.addRequestHeader("Cookie", ck);
+                if (userAgent != null) rq.addRequestHeader("User-Agent", userAgent);
+                if (mimeType != null && !mimeType.isEmpty()) rq.setMimeType(mimeType);
+                rq.setTitle(name);
+                rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) rq.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                else rq.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name);
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) { dm.enqueue(rq); Toast.makeText(this, L3("Ap telechaje ", "Téléchargement de ", "Downloading ") + name + "...", Toast.LENGTH_SHORT).show(); }
+            } catch (Exception e) {
+                Toast.makeText(this, L3("Telechajman an pa mache. Eseye ankò.", "Le téléchargement a échoué. Réessayez.", "The download failed. Try again."), Toast.LENGTH_SHORT).show();
+            }
+        });
         web.setWebChromeClient(new WebChromeClient() {
-            /** Mikwo pou mesaj vokal chat jwèt la (sèlman pou paj UpTop). */
+            /** Kamera (KYC UpTop + verifikasyon Tranzak) ak mikwo (mesaj vokal). Admin an kontwole sa ki pèmèt. */
             @Override
             public void onPermissionRequest(final PermissionRequest req) {
                 ui.post(new Runnable() {
-                    @Override public void run() {
-                        boolean audio = false;
-                        for (String r : req.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) audio = true;
-                        if (!audio || req.getOrigin() == null || !isOwnUrl(req.getOrigin().toString().replaceAll("/$", "") + "/")) { req.deny(); return; }
-                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-                        } else {
-                            if (pendingMic != null) pendingMic.deny();
-                            pendingMic = req;
-                            ignoreNextResume = true;
-                            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
-                        }
-                    }
+                    @Override public void run() { handleMediaRequest(req); }
                 });
             }
 
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (!RemoteConfig.perm(MainActivity.this, "files", true)) return false;
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("image/*");
+                boolean wantsImage = true;
                 try {
+                    String[] acc = params.getAcceptTypes();
+                    if (acc != null && acc.length > 0 && !(acc.length == 1 && acc[0].isEmpty())) {
+                        wantsImage = false;
+                        for (String a : acc) if (a.isEmpty() || a.startsWith("image") || a.equals("*/*")) wantsImage = true;
+                    }
+                } catch (Exception ignored) { }
+                boolean cam = wantsImage && RemoteConfig.perm(MainActivity.this, "camera", true);
+                pendingCaptureOnly = cam && params.isCaptureEnabled();
+                if (cam && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                     ignoreNextResume = true;
-                    startActivityForResult(Intent.createChooser(i, null), REQ_FILE);
-                } catch (ActivityNotFoundException e) {
-                    fileCb = null;
-                    return false;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_FILECAM);
+                    return true;
                 }
-                return true;
+                return openChooser(cam);
             }
         });
+    }
+
+    /** Ki pèmisyon Android yon resous WebView bezwen. */
+    private static String androidPerm(String res) {
+        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) return Manifest.permission.CAMERA;
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) return Manifest.permission.RECORD_AUDIO;
+        return null;
+    }
+
+    private void handleMediaRequest(PermissionRequest req) {
+        Uri o = req.getOrigin();
+        String origin = o == null ? "" : o.toString();
+        boolean own = !origin.isEmpty() && isOwnUrl(origin.replaceAll("/$", "") + "/");
+        boolean trusted = own || (origin.startsWith("https://") && RemoteConfig.cameraHost(this, o.getHost()));
+        java.util.ArrayList<String> ok = new java.util.ArrayList<>();
+        java.util.ArrayList<String> need = new java.util.ArrayList<>();
+        for (String r : req.getResources()) {
+            boolean allow = false;
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) allow = trusted && RemoteConfig.perm(this, "camera", true);
+            else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) allow = trusted && RemoteConfig.perm(this, "mic", true);
+            if (!allow) continue;
+            ok.add(r);
+            String ap = androidPerm(r);
+            if (ap != null && checkSelfPermission(ap) != PackageManager.PERMISSION_GRANTED && !need.contains(ap)) need.add(ap);
+        }
+        if (ok.isEmpty()) { req.deny(); return; }
+        if (need.isEmpty()) { req.grant(ok.toArray(new String[0])); return; }
+        if (pendingMic != null) pendingMic.deny();
+        pendingMic = req;
+        pendingRes = ok.toArray(new String[0]);
+        ignoreNextResume = true;
+        requestPermissions(need.toArray(new String[0]), REQ_MIC);
+    }
+
+    /** Louvri galri a (ak kamera a si li pèmèt). Foto kamera a rete nan kach prive app la. */
+    private boolean openChooser(boolean withCamera) {
+        Intent camI = null;
+        if (withCamera && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                java.io.File dir = new java.io.File(getCacheDir(), "capture");
+                if (!dir.isDirectory()) dir.mkdirs();
+                captureFile = new java.io.File(dir, "kyc_" + System.currentTimeMillis() + ".jpg");
+                Uri out = CaptureProvider.uri(this, captureFile.getName());
+                camI = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                camI.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, out);
+                camI.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                camI.setClipData(android.content.ClipData.newRawUri("", out));
+            } catch (Exception e) { camI = null; captureFile = null; }
+        } else captureFile = null;
+        Intent launch;
+        if (camI != null && pendingCaptureOnly) launch = camI;
+        else {
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("image/*");
+            launch = Intent.createChooser(pick, null);
+            if (camI != null) launch.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camI});
+        }
+        try {
+            ignoreNextResume = true;
+            startActivityForResult(launch, REQ_FILE);
+        } catch (ActivityNotFoundException e) {
+            // Nou deja reponn WebView la (null): retounen true pou li pa rele callback la de fwa
+            if (fileCb != null) fileCb.onReceiveValue(null);
+            fileCb = null;
+            captureFile = null;
+        }
+        return true;
     }
 
     /** true = nou jere lyen an deyò WebView la. */
@@ -431,7 +642,8 @@ public class MainActivity extends Activity {
         String host = u.getHost() == null ? "" : u.getHost().toLowerCase();
         boolean external = !(scheme.equals("http") || scheme.equals("https"))
                 || host.equals("wa.me") || host.endsWith("whatsapp.com") || host.equals("play.google.com")
-                || host.endsWith("maps.google.com");
+                || host.endsWith("maps.google.com")
+                || (RemoteConfig.perm(this, "kyc_external", false) && RemoteConfig.cameraHost(this, host));
         if (!external) return false;
         try {
             Intent i = scheme.equals("intent") ? Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) : new Intent(Intent.ACTION_VIEW, u);
@@ -447,8 +659,10 @@ public class MainActivity extends Activity {
         if (req == REQ_FILE && fileCb != null) {
             Uri[] result = null;
             if (res == RESULT_OK && data != null && data.getData() != null) result = new Uri[]{data.getData()};
+            else if (res == RESULT_OK && captureFile != null && captureFile.length() > 0) result = new Uri[]{CaptureProvider.uri(this, captureFile.getName())};
             fileCb.onReceiveValue(result);
             fileCb = null;
+            captureFile = null;
         }
     }
 
@@ -456,6 +670,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (web == null) return;
         String open = trustedOpenUrl(intent);
         if (open != null) web.loadUrl(resolve(open, Api.base(this)));
     }
@@ -463,12 +678,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        web.saveState(out);
+        if (web != null) web.saveState(out);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (web == null || offline == null) return;
         web.onResume();
         if (ignoreNextResume) ignoreNextResume = false; else maybeLock();
         pausedAt = 0L;
@@ -490,8 +706,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         pausedAt = SystemClock.elapsedRealtime();
         ui.removeCallbacks(fgPoll);
-        web.onPause();
-        CookieManager.getInstance().flush();
+        if (web != null && offline != null) { web.onPause(); CookieManager.getInstance().flush(); }
         super.onPause();
     }
 
@@ -508,6 +723,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() { handleBack(); }
 
     private void handleBack() {
+        if (web == null || offline == null) { finish(); return; }
         if (offline.getVisibility() == View.VISIBLE) { finish(); return; }
         web.evaluateJavascript("(function(){if(window.upKpClose&&window.upKpClose())return 'closed';var o=document.querySelector('.up-lang-ov.on,.upcf-ov.on');if(o){o.click();return 'closed'}var lo=document.getElementById('upLogoutSheet');if(lo&&!lo.hidden){lo.hidden=true;document.body.style.overflow='';return 'closed'}var m=[].slice.call(document.querySelectorAll('.modal-overlay,.modal-backdrop,.ttt-modal-backdrop,.inapp-modal-overlay,.up-modal-overlay,.quiz-modal,.contact-modal-overlay,.ticket-modal-overlay,.msg-modal-overlay')).filter(function(x){var c=getComputedStyle(x);return c.display!=='none'&&c.visibility!=='hidden'&&x.getClientRects().length>0});if(m.length){var t=m[m.length-1],c=t.querySelector('[data-close],.modal-close,.close-btn,.btn-close,.close,[onclick*=lose]');if(c){c.click();return 'closed'}}return ''})()", new ValueCallback<String>() {
             @Override public void onReceiveValue(String v) {
@@ -517,18 +733,20 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void showMicSettingsDialog() {
+    private void showMicSettingsDialog(boolean camera) {
         try {
             new AlertDialog.Builder(this)
-                .setTitle("Mikwo a bloke")
-                .setMessage("Pou voye mesaj vokal, pèmèt UpTop itilize mikwo a nan paramèt telefòn ou.")
-                .setPositiveButton("Louvri paramèt", (d, w) -> {
+                .setTitle(camera ? L3("Kamera a bloke", "Caméra bloquée", "Camera blocked") : L3("Mikwo a bloke", "Micro bloqué", "Microphone blocked"))
+                .setMessage(camera
+                    ? L3("Pou fè verifikasyon KYC ou, pèmèt UpTop itilize kamera a nan paramèt telefòn ou.", "Pour faire votre vérification KYC, autorisez UpTop à utiliser la caméra dans les paramètres de votre téléphone.", "To complete your KYC check, allow UpTop to use the camera in your phone settings.")
+                    : L3("Pou voye mesaj vokal, pèmèt UpTop itilize mikwo a nan paramèt telefòn ou.", "Pour envoyer des messages vocaux, autorisez UpTop à utiliser le micro dans les paramètres de votre téléphone.", "To send voice messages, allow UpTop to use the microphone in your phone settings."))
+                .setPositiveButton(L3("Louvri paramèt", "Ouvrir les paramètres", "Open settings"), (d, w) -> {
                     try {
                         ignoreNextResume = true;
                         startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
                     } catch (Exception ignored) {}
                 })
-                .setNegativeButton("Pita", null)
+                .setNegativeButton(L3("Pita", "Plus tard", "Later"), null)
                 .show();
         } catch (Exception ignored) {}
     }
@@ -551,13 +769,23 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
         if (code == REQ_MIC && pendingMic != null) {
-            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-            else {
-                pendingMic.deny();
-                // Si moun nan te refize "pou tout tan", Android pa montre fenèt la ankò: ofri l louvri paramèt app la
-                if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) showMicSettingsDialog();
+            java.util.ArrayList<String> ok = new java.util.ArrayList<>();
+            boolean blocked = false;
+            String blockedPerm = null;
+            for (String r : pendingRes == null ? new String[0] : pendingRes) {
+                String ap = androidPerm(r);
+                if (ap == null || checkSelfPermission(ap) == PackageManager.PERMISSION_GRANTED) ok.add(r);
+                else if (!shouldShowRequestPermissionRationale(ap)) { blocked = true; blockedPerm = ap; }
             }
+            if (ok.isEmpty()) pendingMic.deny(); else pendingMic.grant(ok.toArray(new String[0]));
+            // Si moun nan te refize "pou tout tan", Android pa montre fenèt la ankò: ofri l louvri paramèt app la
+            if (blocked) showMicSettingsDialog(Manifest.permission.CAMERA.equals(blockedPerm));
             pendingMic = null;
+            pendingRes = null;
+        } else if (code == REQ_FILECAM) {
+            boolean granted = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;
+            if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) showMicSettingsDialog(true);
+            if (fileCb != null) openChooser(granted);
         }
     }
 

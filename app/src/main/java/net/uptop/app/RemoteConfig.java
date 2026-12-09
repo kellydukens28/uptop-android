@@ -42,6 +42,27 @@ final class RemoteConfig {
 
     static int integer(Context c, String key, int fallback) { return cached(c).optInt(key, fallback); }
 
+    /** Pèmisyon app la (Admin > App Android > Pèmisyon): "camera", "mic", "files", "kyc_external". */
+    static boolean perm(Context c, String key, boolean fallback) {
+        JSONObject p = cached(c).optJSONObject("perms");
+        return p == null ? fallback : p.optBoolean(key, fallback);
+    }
+
+    /** true si yon sit ekstèn (egz. verifikasyon KYC Tranzak) gen dwa mande kamera a. */
+    static boolean cameraHost(Context c, String host) {
+        if (host == null || host.isEmpty()) return false;
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        JSONObject p = cached(c).optJSONObject("perms");
+        org.json.JSONArray a = p == null ? null : p.optJSONArray("camera_hosts");
+        if (a == null) { a = new org.json.JSONArray(); a.put("tranzak.co"); }
+        for (int i = 0; i < a.length(); i++) {
+            String h = a.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
+            if (h.isEmpty()) continue;
+            if (host.equals(h) || host.endsWith("." + h)) return true;
+        }
+        return false;
+    }
+
     /** "dark" = ikòn fonse sou ba estati a (pou fon klè); "light" = ikòn blan. */
     static boolean darkStatusIcons(Context c) {
         String v = cached(c).optString("status_icons", "");
