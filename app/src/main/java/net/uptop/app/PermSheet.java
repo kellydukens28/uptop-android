@@ -133,6 +133,7 @@ final class PermSheet {
         });
         render();
         dialog.show();
+        fit(dialog);
     }
 
     void dismiss() { if (isShowing()) dialog.dismiss(); }
@@ -151,7 +152,7 @@ final class PermSheet {
 
     /** Yon fenèt vid ki monte anba ekran an. */
     static Dialog sheet(Activity a, boolean cancelable) {
-        Dialog d = new Dialog(a);
+        Dialog d = new Dialog(a, android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCancelable(cancelable);
         d.setCanceledOnTouchOutside(cancelable);
@@ -165,6 +166,40 @@ final class PermSheet {
             w.setWindowAnimations(android.R.style.Animation_InputMethod);
         }
         return d;
+    }
+
+    /**
+     * Fòse fenèt la pran TOUT lajè ekran an epi kole anba. Fòk sa fèt APRE show(): Android remete lajè
+     * "dialog" pa defo a (etwat) lè kontni an mete. Nou kite plas pou ba navigasyon an tou.
+     */
+    static void fit(Dialog d) {
+        Window w = d.getWindow();
+        if (w == null) return;
+        View decor = w.getDecorView();
+        decor.setPadding(0, 0, 0, 0);
+        decor.setMinimumWidth(0);
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+        lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+        lp.gravity = Gravity.BOTTOM;
+        lp.horizontalMargin = 0f;
+        lp.verticalMargin = 0f;
+        w.setAttributes(lp);
+        w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            final View content = ((ViewGroup) decor.findViewById(android.R.id.content)).getChildAt(0);
+            if (content != null) {
+                final int base = content.getPaddingBottom();
+                decor.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                    @Override public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets in) {
+                        int nav = in.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+                        content.setPadding(content.getPaddingLeft(), content.getPaddingTop(), content.getPaddingRight(), base + nav);
+                        return in;
+                    }
+                });
+                decor.requestApplyInsets();
+            }
+        }
     }
 
     static LinearLayout container(Activity a) {
@@ -499,5 +534,6 @@ final class PermSheet {
             @Override public void onDismiss(android.content.DialogInterface x) { if (then != null) then.run(); }
         });
         d.show();
+        fit(d);
     }
 }
