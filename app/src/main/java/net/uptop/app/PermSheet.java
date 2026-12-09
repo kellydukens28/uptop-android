@@ -293,6 +293,49 @@ final class PermSheet {
                 "• Confirmation of your deposits, withdrawals and transfers.\n• Security alerts: sign-in on another device, PIN change.\n• Virtual card ready, support replies.\n\nYou know right away about any activity on your account.");
     }
 
+    private String shortDesc(String k) {
+        if (CAMERA.equals(k)) return host.tr("Pou foto pyès idantite ou ak selfi KYC a.", "Pour la photo de votre pièce d'identité et le selfie KYC.", "For your ID photo and KYC selfie.");
+        if (MIC.equals(k)) return host.tr("Pou voye mesaj vokal.", "Pour envoyer des messages vocaux.", "To send voice messages.");
+        return host.tr("Pou alèt depo, retrè, transfè ak sekirite.", "Pour les alertes de dépôts, retraits, transferts et sécurité.", "For deposit, withdrawal, transfer and security alerts.");
+    }
+
+    /** Yon liy ak tit + toggle. onTurnOn: aksyon lè moun nan limen l. Etenn: pa posib (obligatwa). */
+    private LinearLayout toggleRow(final String key, String label, boolean withIcon, final Runnable onTurnOn) {
+        LinearLayout r = new LinearLayout(act);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(14), dp(12), dp(12), dp(12));
+        GradientDrawable rb = new GradientDrawable(); rb.setCornerRadius(dp(16)); rb.setColor(Color.parseColor("#F6F8FD")); rb.setStroke(dp(1), Color.parseColor("#E3E9F5"));
+        r.setBackground(rb);
+        if (withIcon) {
+            FrameLayout ic = new FrameLayout(act);
+            GradientDrawable ib = new GradientDrawable(); ib.setCornerRadius(dp(12)); ib.setColor(Color.parseColor("#EEF3FF"));
+            ic.setBackground(ib);
+            ic.addView(icon(act, iconFor(key), "#1F5EFF", 22), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(42), dp(42)); ilp.rightMargin = dp(12);
+            r.addView(ic, ilp);
+        }
+        r.addView(text(act, label, 15, "#0F172A", true, Gravity.START), new LinearLayout.LayoutParams(0, -2, 1f));
+        final android.widget.Switch sw = new android.widget.Switch(act);
+        final boolean on = sysGranted(act, key);
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
+                if (checked && !sysGranted(act, key)) {
+                    onTurnOn.run(); // fenèt la rekonstwi (refresh) lè Android reponn: toggle la pran vrè eta a
+                } else if (!checked && sysGranted(act, key)) {
+                    android.widget.Toast.makeText(act, host.tr("Otorizasyon sa a obligatwa.", "Cette autorisation est obligatoire.", "This permission is required."), android.widget.Toast.LENGTH_SHORT).show();
+                    sw.setOnCheckedChangeListener(null); sw.setChecked(true); sw.setOnCheckedChangeListener(this);
+                }
+            }
+        });
+        r.addView(sw);
+        r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { sw.toggle(); } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
     /** Moun nan te refize "pou tout tan" (oswa notifikasyon etenn nan Android): fòk li ale nan paramèt yo. */
     private boolean blocked(String key) {
         String p = androidPerm(key);
@@ -308,7 +351,6 @@ final class PermSheet {
         String k = miss.get(0);
         if (focus != null && miss.contains(focus)) k = focus;
         final String key = k;
-        int stepNo = all.indexOf(key) + 1;
 
         LinearLayout v = new LinearLayout(act);
         v.setOrientation(LinearLayout.VERTICAL);
@@ -327,57 +369,32 @@ final class PermSheet {
             dots.addView(d, lp);
         }
         v.addView(dots);
-        TextView step = text(act, host.tr("Etap ", "Étape ", "Step ") + stepNo + " / " + all.size(), 12, "#64748B", true, Gravity.CENTER);
-        step.setPadding(0, dp(8), 0, dp(14));
-        v.addView(step);
+        View gap = new View(act);
+        v.addView(gap, new LinearLayout.LayoutParams(1, dp(18)));
 
         v.addView(bigIcon(act, iconFor(key), "#1F5EFF", "#EEF3FF", 76, 36));
         TextView t = text(act, askTitle(key), 20, "#0F172A", true, Gravity.CENTER);
         t.setPadding(0, dp(14), 0, dp(6));
         v.addView(t);
 
-        TextView badge = text(act, host.tr("Obligatwa", "Obligatoire", "Required"), 11, "#B45309", true, Gravity.CENTER);
-        GradientDrawable bb = new GradientDrawable(); bb.setCornerRadius(dp(20)); bb.setColor(Color.parseColor("#FFF1D6"));
-        badge.setBackground(bb); badge.setPadding(dp(10), dp(3), dp(10), dp(3));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2); blp.gravity = Gravity.CENTER_HORIZONTAL; blp.bottomMargin = dp(14);
-        v.addView(badge, blp);
+        TextView ds = text(act, shortDesc(key), 14, "#64748B", false, Gravity.CENTER);
+        ds.setPadding(dp(6), 0, dp(6), dp(16));
+        v.addView(ds);
 
-        LinearLayout card = new LinearLayout(act);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        GradientDrawable cb = new GradientDrawable(); cb.setCornerRadius(dp(16)); cb.setColor(Color.parseColor("#F6F8FD")); cb.setStroke(dp(1), Color.parseColor("#E6ECF7"));
-        card.setBackground(cb);
-        card.addView(text(act, host.tr("Poukisa nou bezwen l?", "Pourquoi en avons-nous besoin ?", "Why do we need it?"), 13.5f, "#0F172A", true, Gravity.START));
-        TextView w = text(act, why(key), 13, "#475569", false, Gravity.START);
-        w.setPadding(0, dp(6), 0, 0);
-        card.addView(w);
-        ScrollView sc = new ScrollView(act);
-        sc.addView(card);
-        int maxH = (int) (act.getResources().getDisplayMetrics().heightPixels * 0.34f);
-        v.addView(sc, new LinearLayout.LayoutParams(-1, -2));
-        sc.post(new Runnable() { @Override public void run() { if (sc.getHeight() > maxH) { sc.getLayoutParams().height = maxH; sc.requestLayout(); } } });
-
+        // Toggle olye bouton: limen = mande Android otorizasyon an (oswa louvri paramèt yo si li bloke)
         final boolean isBlocked = blocked(key);
+        v.addView(toggleRow(key, titleFor(key), false, new Runnable() { @Override public void run() { ask(key); } }));
+
         if (key.equals(deniedKey) || isBlocked) {
             TextView warn = text(act, isBlocked
-                    ? host.tr("Android bloke otorizasyon sa a. Peze bouton an, ale nan \"Otorizasyon\" (Permissions), epi limen " + titleFor(key) + ". Apre sa, tounen nan app la.",
-                              "Android a bloqué cette autorisation. Appuyez sur le bouton, ouvrez « Autorisations » et activez " + titleFor(key) + ", puis revenez dans l'app.",
-                              "Android blocked this permission. Tap the button, open \"Permissions\" and turn on " + titleFor(key) + ", then come back to the app.")
-                    : host.tr("Otorizasyon sa a obligatwa pou w ka itilize app la. Peze bouton an epi chwazi \"Pèmèt\".",
-                              "Cette autorisation est obligatoire pour utiliser l'app. Appuyez sur le bouton et choisissez « Autoriser ».",
-                              "This permission is required to use the app. Tap the button and choose \"Allow\"."),
-                    12.5f, "#B91C1C", false, Gravity.START);
-            warn.setPadding(dp(12), dp(10), dp(12), dp(10));
-            GradientDrawable wb = new GradientDrawable(); wb.setColor(Color.parseColor("#FEF2F2")); wb.setCornerRadius(dp(12)); wb.setStroke(dp(1), Color.parseColor("#FECACA"));
-            warn.setBackground(wb);
-            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2); wlp.topMargin = dp(10);
-            v.addView(warn, wlp);
+                    ? host.tr("Android bloke l. Limen toggle la pou ouvri paramèt yo, epi otorize " + titleFor(key) + ".",
+                              "Bloqué par Android. Activez l'interrupteur pour ouvrir les paramètres et autoriser : " + titleFor(key) + ".",
+                              "Blocked by Android. Turn the switch on to open settings and allow " + titleFor(key) + ".")
+                    : host.tr("Ou dwe otorize l pou w kontinye.", "Vous devez l'autoriser pour continuer.", "You must allow it to continue."),
+                    12.5f, "#B91C1C", false, Gravity.CENTER);
+            warn.setPadding(0, dp(10), 0, 0);
+            v.addView(warn);
         }
-
-        TextView go = button(act, isBlocked ? host.tr("Louvri paramèt yo", "Ouvrir les paramètres", "Open settings")
-                : host.tr("Otorize ", "Autoriser ", "Allow ") + titleFor(key).toLowerCase(), true);
-        go.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { ask(key); } });
-        v.addView(go);
         body.addView(v);
     }
 
@@ -422,7 +439,7 @@ final class PermSheet {
         x.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View z) { dismiss(); } });
         head.addView(x, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER_VERTICAL | Gravity.END));
         v.addView(head);
-        TextView sub = text(act, host.tr("Tout otorizasyon sa yo obligatwa. Se pou sa yo sèvi:", "Toutes ces autorisations sont obligatoires. Elles servent à :", "All these permissions are required. They are used for:"), 13, "#64748B", false, Gravity.START);
+        TextView sub = text(act, host.tr("Men otorizasyon app la itilize yo, ak poukisa.", "Voici les autorisations utilisées par l'app, et pourquoi.", "These are the permissions the app uses, and why."), 13, "#64748B", false, Gravity.START);
         sub.setPadding(0, dp(6), 0, dp(12));
         v.addView(sub);
 
@@ -434,23 +451,16 @@ final class PermSheet {
             row.setPadding(dp(12), dp(12), dp(12), dp(12));
             GradientDrawable rb = new GradientDrawable(); rb.setCornerRadius(dp(16)); rb.setColor(Color.WHITE); rb.setStroke(dp(1), Color.parseColor("#E3E9F5"));
             row.setBackground(rb);
-            LinearLayout top = new LinearLayout(act);
-            top.setOrientation(LinearLayout.HORIZONTAL); top.setGravity(Gravity.CENTER_VERTICAL);
-            FrameLayout ic = new FrameLayout(act);
-            GradientDrawable ib = new GradientDrawable(); ib.setCornerRadius(dp(12)); ib.setColor(Color.parseColor("#EEF3FF"));
-            ic.setBackground(ib);
-            ic.addView(icon(act, iconFor(k), "#1F5EFF", 22), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-            top.addView(ic, new LinearLayout.LayoutParams(dp(42), dp(42)));
-            LinearLayout tx = new LinearLayout(act);
-            tx.setOrientation(LinearLayout.VERTICAL); tx.setPadding(dp(12), 0, dp(8), 0);
-            tx.addView(text(act, titleFor(k), 15, "#0F172A", true, Gravity.START));
-            boolean ok = sysGranted(act, k);
-            tx.addView(text(act, ok ? host.tr("Otorize", "Autorisé", "Allowed") : host.tr("Poko otorize", "Pas encore autorisé", "Not allowed yet"), 12, ok ? "#15803D" : "#B45309", true, Gravity.START));
-            top.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
-            top.addView(icon(act, R.drawable.ic_perm_check, ok ? "#16A34A" : "#CBD5E1", 26));
+            final String kk = k;
+            LinearLayout top = toggleRow(k, titleFor(k), true, new Runnable() { @Override public void run() { ask(kk); } });
+            GradientDrawable tb = new GradientDrawable(); tb.setColor(Color.TRANSPARENT);
+            top.setBackground(tb); top.setPadding(0, 0, 0, 0);
             row.addView(top);
+            TextView wh = text(act, host.tr("Poukisa nou bezwen l?", "Pourquoi en avons-nous besoin ?", "Why do we need it?"), 13, "#0F172A", true, Gravity.START);
+            wh.setPadding(dp(2), dp(12), dp(2), 0);
+            row.addView(wh);
             TextView w = text(act, why(k), 12.5f, "#475569", false, Gravity.START);
-            w.setPadding(dp(2), dp(10), dp(2), 0);
+            w.setPadding(dp(2), dp(4), dp(2), 0);
             row.addView(w);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(10);
             list.addView(row, lp);
