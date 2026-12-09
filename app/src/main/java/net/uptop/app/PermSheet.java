@@ -504,29 +504,49 @@ final class PermSheet {
     static void showInstallHint(final Activity a, Host h, final Runnable then) {
         final Dialog d = sheet(a, true);
         LinearLayout box = container(a);
+        box.setPadding(dp(a, 24), dp(a, 10), dp(a, 24), dp(a, 20));
         box.addView(grab(a));
-        box.addView(bigIcon(a, R.drawable.ic_perm_store, "#16A34A", "#DCFCE7", 76, 38));
-        TextView t = text(a, h.tr("Enstale UpTop nan Play Store", "Installez UpTop depuis le Play Store", "Install UpTop from the Play Store"), 19, "#0F172A", true, Gravity.CENTER);
-        t.setPadding(0, dp(a, 14), 0, dp(a, 8));
+
+        // Ikòn: kare awondi ak degrade vèt -> ble, ak yon ti lonbraj
+        FrameLayout ic = new FrameLayout(a);
+        GradientDrawable ib = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#22C55E"), Color.parseColor("#2563EB")});
+        ib.setCornerRadius(dp(a, 22));
+        ic.setBackground(ib);
+        if (Build.VERSION.SDK_INT >= 21) ic.setElevation(dp(a, 6));
+        ic.addView(icon(a, R.drawable.ic_perm_store, "#FFFFFF", 34), new FrameLayout.LayoutParams(dp(a, 34), dp(a, 34), Gravity.CENTER));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(a, 68), dp(a, 68));
+        ilp.gravity = Gravity.CENTER_HORIZONTAL; ilp.topMargin = dp(a, 4);
+        box.addView(ic, ilp);
+
+        TextView t = text(a, h.tr("Telechaje UpTop sou Play Store", "Téléchargez UpTop sur le Play Store", "Get UpTop on the Play Store"), 20, "#0F172A", true, Gravity.CENTER);
+        t.setPadding(0, dp(a, 18), 0, dp(a, 8));
         box.addView(t);
-        box.addView(text(a, h.tr("Vèsyon UpTop sa a pa soti nan Play Store, kidonk Play Store p ap ka mete l ajou otomatikman.",
-                "Cette version d'UpTop ne vient pas du Play Store : il ne pourra pas la mettre à jour automatiquement.",
-                "This version of UpTop did not come from the Play Store, so it cannot be updated automatically."), 13.5f, "#475569", false, Gravity.CENTER));
-        LinearLayout card = new LinearLayout(a);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(a, 14), dp(a, 12), dp(a, 14), dp(a, 12));
-        GradientDrawable cb = new GradientDrawable(); cb.setCornerRadius(dp(a, 16)); cb.setColor(Color.parseColor("#F6F8FD")); cb.setStroke(dp(a, 1), Color.parseColor("#E6ECF7"));
-        card.setBackground(cb);
-        card.addView(text(a, h.tr("Pou resevwa tout mizajou yo:", "Pour recevoir toutes les mises à jour :", "To get every update:"), 13.5f, "#0F172A", true, Gravity.START));
-        TextView steps = text(a, h.tr("1. Dezenstale app sa a yon sèl fwa.\n2. Enstale UpTop nan Play Store.\n3. Konekte ak menm kont ou.\n\nKont ou ak lajan ou pa chanje.",
-                "1. Désinstallez cette application une seule fois.\n2. Installez UpTop depuis le Play Store.\n3. Connectez-vous avec le même compte.\n\nVotre compte et votre argent ne changent pas.",
-                "1. Uninstall this app once.\n2. Install UpTop from the Play Store.\n3. Log in with the same account.\n\nYour account and your money stay the same."), 13, "#475569", false, Gravity.START);
-        steps.setPadding(0, dp(a, 6), 0, 0);
-        card.addView(steps);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2); clp.topMargin = dp(a, 14);
-        box.addView(card, clp);
+        TextView ds = text(a, h.tr("Vèsyon sa a pa soti sou Play Store. Enstale l la pou w toujou gen dènye mizajou yo ak plis sekirite.",
+                "Cette version ne vient pas du Play Store. Installez-la depuis le Play Store pour avoir les dernières mises à jour et plus de sécurité.",
+                "This version did not come from the Play Store. Install it there to always get the latest updates and better security."), 14.5f, "#64748B", false, Gravity.CENTER);
+        ds.setPadding(dp(a, 6), 0, dp(a, 6), 0);
+        box.addView(ds);
+
         TextView play = button(a, h.tr("Louvri Play Store", "Ouvrir le Play Store", "Open Play Store"), true);
-        play.setOnClickListener(new View.OnClickListener() {
+        GradientDrawable pb = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#1B2178"), Color.parseColor("#2563EB")});
+        pb.setCornerRadius(dp(a, 16));
+        android.graphics.drawable.Drawable sd = a.getResources().getDrawable(R.drawable.ic_perm_store).mutate();
+        sd.setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN);
+        sd.setBounds(0, 0, dp(a, 20), dp(a, 20));
+        play.setCompoundDrawables(sd, null, null, null);
+        play.setCompoundDrawablePadding(dp(a, 8));
+        play.setPadding(dp(a, 16), 0, dp(a, 16), 0);
+        // Bouton an pran tout lajè men ikòn ak tèks rete ansanm nan mitan
+        LinearLayout pw = new LinearLayout(a);
+        pw.setGravity(Gravity.CENTER);
+        pw.setBackground(pb);
+        play.setBackground(null);
+        pw.addView(play, new LinearLayout.LayoutParams(-2, -1));
+        LinearLayout.LayoutParams pwl = new LinearLayout.LayoutParams(-1, dp(a, 54));
+        pwl.topMargin = dp(a, 24);
+        pw.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + a.getPackageName()))); }
                 catch (Exception e) {
@@ -535,8 +555,12 @@ final class PermSheet {
                 d.dismiss();
             }
         });
-        box.addView(play);
-        TextView later = button(a, h.tr("Pita", "Plus tard", "Later"), false);
+        box.addView(pw, pwl);
+
+        TextView later = text(a, h.tr("Pita", "Plus tard", "Later"), 15, "#64748B", true, Gravity.CENTER);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-1, dp(a, 48));
+        llp.topMargin = dp(a, 6);
+        later.setLayoutParams(llp);
         later.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
         box.addView(later);
         d.setContentView(box);
