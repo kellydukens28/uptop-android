@@ -70,15 +70,19 @@ public class MainActivity extends Activity {
         return perms;
     }
 
-    /** Lè app la louvri: si gen otorizasyon ki poko limen, nou montre fenèt la anba (maks 1 fwa chak 24 è). */
+    /** Lè app la louvri: fenèt Otorizasyon an parèt si kamera/mikwo (obligatwa) manke, oswa notifikasyon (1 fwa/24 è). */
     private void maybeStartupPerms() {
         if (startupPermChecked) return;
         startupPermChecked = true;
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 if (isFinishing() || perms().isShowing()) return;
-                if (!perms().anyOff()) return;
-                if (System.currentTimeMillis() - Prefs.permSheetAt(MainActivity.this) < 24L * 3600 * 1000) return;
+                // Kamera/mikwo obligatwa: fenèt la parèt chak fwa app la louvri toutotan yo pa otorize.
+                // Notifikasyon (opsyonèl): maks 1 fwa chak 24 è.
+                if (!perms().missingRequired()) {
+                    if (!perms().anyOff()) return;
+                    if (System.currentTimeMillis() - Prefs.permSheetAt(MainActivity.this) < 24L * 3600 * 1000) return;
+                }
                 perms().show(null, null);
             }
         }, 1200);
