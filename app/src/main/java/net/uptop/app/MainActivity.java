@@ -57,8 +57,9 @@ public class MainActivity extends Activity {
     private PermSheet perms;
     private boolean startupPermChecked = false;
 
-    private PermSheet perms() {
-        if (perms == null) perms = new PermSheet(this, new PermSheet.Host() {
+    private PermSheet.Host permHostObj;
+    private PermSheet.Host permHost() {
+        if (permHostObj == null) permHostObj = new PermSheet.Host() {
             @Override public void permRequest(String[] p, int code) { ignoreNextResume = true; requestPermissions(p, code); }
             @Override public boolean permVisible(String key) {
                 if (PermSheet.CAMERA.equals(key)) return RemoteConfig.perm(MainActivity.this, "camera", true);
@@ -66,27 +67,58 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public String tr(String ht, String fr, String en) { return L3(ht, fr, en); }
-        });
+        };
+        return permHostObj;
+    }
+
+    private PermSheet perms() {
+        if (perms == null) perms = new PermSheet(this, permHost());
         return perms;
     }
 
-    /** Lè app la louvri: fenèt Otorizasyon an parèt si kamera/mikwo (obligatwa) manke, oswa notifikasyon (1 fwa/24 è). */
+    /** Lè app la louvri: (1) fenèt "pa soti nan Play Store" (premye fwa), (2) otorizasyon obligatwa yo, youn apre lòt. */
     private void maybeStartupPerms() {
         if (startupPermChecked) return;
         startupPermChecked = true;
         ui.postDelayed(new Runnable() {
             @Override public void run() {
-                if (isFinishing() || perms().isShowing()) return;
-                // Kamera/mikwo obligatwa: fenèt la parèt chak fwa app la louvri toutotan yo pa otorize.
-                // Notifikasyon (opsyonèl): maks 1 fwa chak 24 è.
-                if (!perms().missingRequired()) {
-                    if (!perms().anyOff()) return;
-                    if (System.currentTimeMillis() - Prefs.permSheetAt(MainActivity.this) < 24L * 3600 * 1000) return;
-                }
-                perms().show(null, null);
+                if (isFinishing()) return;
+                startupReady = true;
+                if (installHintNeeded()) {
+                    installHintShowing = true;
+                    PermSheet.showInstallHint(MainActivity.this, permHost(), new Runnable() {
+                        @Override public void run() { installHintShowing = false; ensurePerms(); }
+                    });
+                } else ensurePerms();
             }
-        }, 1200);
+        }, 900);
     }
+
+    private boolean installHintShowing = false;
+    private boolean startupReady = false;
+
+    /** Otorizasyon obligatwa: si youn manke, fenèt la parèt epi li pa ka fèmen. */
+    private void ensurePerms() {
+        if (isFinishing() || installHintShowing || !startupReady) return;
+        if (perms().isShowing()) { perms().refresh(); return; }
+        if (perms().missingRequired()) perms().show(null, null);
+    }
+
+    /** Premye fwa app la louvri: li pa soti nan Play Store? (montre yon sèl fwa) */
+    private boolean installHintNeeded() {
+        try {
+            android.content.SharedPreferences p = getSharedPreferences("uptop_install", MODE_PRIVATE);
+            if (p.getBoolean("play_hint_shown", false)) return false;
+            p.edit().putBoolean("play_hint_shown", true).apply();
+            String inst = null;
+            try {
+                if (Build.VERSION.SDK_INT >= 30) inst = getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName();
+                else inst = getPackageManager().getInstallerPackageName(getPackageName());
+            } catch (Exception ignored) {}
+            return !("com.android.vending".equals(inst) || "com.google.android.feedback".equals(inst));
+        } catch (Exception e) { return false; }
+    }
+
     private java.io.File captureFile;
     private boolean pendingCaptureOnly;
 
@@ -243,41 +275,6 @@ public class MainActivity extends Activity {
         // Splash la disparèt apre tan minimòm lan, menm si paj la poko fin chaje (maksimòm 6 s).
         ui.postDelayed(new Runnable() { @Override public void run() { hideSplash(); } }, 6000);
         if (!Prefs.token(this).isEmpty()) { NotifyJob.schedule(this); RealtimeService.sync(this); }
-        ui.postDelayed(new Runnable() { @Override public void run() { checkInstallSource(); } }, 5000);
-    }
-
-    /**
-     * App ki enstale andeyò Play Store (APK sit la / admin) siyen ak yon lòt kle pase vèsyon Play Store la
-     * (Google resiyen app yo). Android refize mete l ajou depi Play Store → fòk moun nan dezenstale l YON SÈL FWA.
-     * Nou eksplike sa yon sèl fwa, epi nou voye l sou Play Store.
-     */
-    @SuppressWarnings("deprecation")
-    private void checkInstallSource() {
-        try {
-            if (isFinishing()) return;
-            android.content.SharedPreferences p = getSharedPreferences("uptop_install", MODE_PRIVATE);
-            if (p.getBoolean("play_hint_shown", false)) return;
-            String inst = null;
-            try {
-                if (Build.VERSION.SDK_INT >= 30) inst = getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName();
-                else inst = getPackageManager().getInstallerPackageName(getPackageName());
-            } catch (Exception ignored) {}
-            if ("com.android.vending".equals(inst) || "com.google.android.feedback".equals(inst)) { p.edit().putBoolean("play_hint_shown", true).apply(); return; }
-            p.edit().putBoolean("play_hint_shown", true).apply();
-            new AlertDialog.Builder(this)
-                .setTitle(L3("Enstale UpTop nan Play Store", "Installez UpTop depuis le Play Store", "Install UpTop from the Play Store"))
-                .setMessage(L3("Vèsyon UpTop sa a pa soti nan Play Store, kidonk Play Store p ap ka mete l ajou.\n\nPou tout mizajou yo enstale otomatikman: dezenstale app sa a yon sèl fwa, epi enstale UpTop nan Play Store. Kont ou ak lajan ou pa chanje, ou jis bezwen konekte ankò.",
-                    "Cette version d’UpTop ne vient pas du Play Store, donc le Play Store ne pourra pas la mettre à jour.\n\nPour que toutes les mises à jour s’installent automatiquement : désinstallez cette application une seule fois, puis installez UpTop depuis le Play Store. Votre compte et votre argent ne changent pas, vous devrez seulement vous reconnecter.",
-                    "This version of UpTop did not come from the Play Store, so the Play Store cannot update it.\n\nTo get every update automatically: uninstall this app once, then install UpTop from the Play Store. Your account and your money stay the same, you just need to log in again."))
-                .setPositiveButton(L3("Louvri Play Store", "Ouvrir le Play Store", "Open Play Store"), (d, w) -> {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + getPackageName()))); }
-                    catch (Exception e) {
-                        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + getPackageName()))); } catch (Exception ignored) {}
-                    }
-                })
-                .setNegativeButton(L3("Pita", "Plus tard", "Later"), null)
-                .show();
-        } catch (Exception ignored) {}
     }
 
     /** Koulè ba estati a (ak ba navigasyon an) soti nan konfig a distans lan. */
@@ -537,7 +534,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
-                if (isOwnUrl(url) && !url.contains("unlock") && !url.contains("login")) maybeStartupPerms();
+                if (isOwnUrl(url)) maybeStartupPerms();
                 final long min = getResources().getInteger(R.integer.splash_ms);
                 ui.postDelayed(new Runnable() { @Override public void run() { hideSplash(); } }, min);
             }
@@ -736,7 +733,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (web == null || offline == null) return;
         web.onResume();
-        if (perms != null) perms.refresh();
+        ensurePerms();
         if (ignoreNextResume) ignoreNextResume = false; else maybeLock();
         pausedAt = 0L;
         // Lè app la louvri, nou tcheke notifikasyon yo tousuit, epi chak kèk segonn pandan li rete louvri.
